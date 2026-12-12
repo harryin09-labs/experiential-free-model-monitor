@@ -1,37 +1,28 @@
-import unittest
-from scripts.monitor import collect,diff
+import unittest, datetime
+from scripts.monitor import collect, diff, report
+def row(slug,label,listed=True):
+    return {'slug':slug,'name':slug,'context_window':1050000,'promotional_listed':listed,'promotions':[{'label':label}]}
 class Tests(unittest.TestCase):
-    def test_hosted(self):
-        p={'object':'free_catalog','data':[{'slug':'a:free','serving':'experiential'},{'slug':'b','serving':'external'}]}
-        self.assertEqual(list(collect(p)),['a:free'])
-    def test_nested(self):
-        p={'object':'free_catalog','models':[{'slug':'a','providers':[{'serving':'experiential'},{'serving':'experiential'}]}]}
-        self.assertEqual(len(collect(p)['a']['routes']),1)
-    def test_empty(self):
-        for p in ({},{'object':'free_catalog','data':[]}):
-            with self.assertRaises(ValueError): collect(p)
-    def test_unknown(self):
-        with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[{'slug':'a'}]})
-    def test_external_only(self):
-        with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[{'slug':'a','serving':'external'}]})
-    def test_diff(self): self.assertEqual(diff({'a':1,'b':2},{'b':3,'c':4}),(['c'],['a'],['b']))
-
-    def test_top_level_serving_with_provider_metadata(self):
-        p={'object':'free_catalog','data':[{'slug':'a:free','serving':'experiential','providers':['openai']},{'slug':'b','serving':'external','providers':['other']}]}
-        self.assertEqual(list(collect(p)),['a:free'])
-
-    def test_live_shape_offers(self):
-        p={'object':'free_catalog','data':[{'catalog_slug':'example','display_name':'Example','context_length':131072,'offers':[{'serving':'external'},{'serving':'experiential','kind':'promotion'}]},{'catalog_slug':'other','offers':[{'serving':'external'}]}]}
-        got=collect(p)
-        self.assertEqual(list(got),['example'])
-        self.assertEqual(got['example']['context_window'],131072)
-        self.assertEqual(got['example']['name'],'Example')
-        self.assertEqual(len(got['example']['routes']),1)
-    def test_unknown_offer_fails_closed(self):
-        with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[{'catalog_slug':'example','offers':[{'serving':'unknown'}]}]})
-
-    def test_observed_unmarked_offer(self):
-        p={'object':'free_catalog','data':[{'catalog_slug':'example','context_length':100,'offers':[{'provider':'example-provider','model_id':'example:free','free_until':None,'limit_note':'limited','data_note':'example'}]}]}
-        route=collect(p)['example:free']['routes'][0]
-        self.assertEqual(route['serving'],'unverified')
-        self.assertEqual(route['limit_note'],'limited')
+    def test_free(self):
+        self.assertEqual(collect({'data':[row('a','Free')]})['a']['kind'],'free')
+    def test_variant(self):
+        self.assertEqual(collect({'data':[row('a','Free as a:free')]})['a']['kind'],'free')
+    def test_discount(self):
+        self.assertEqual(collect({'data':[row('a','25% off')]})['a']['kind'],'discount')
+    def test_nonlisted(self):
+        self.assertEqual(collect({'data':[row('a','Free',False)]}),{})
+    def test_directory(self):
+        with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[row('a','Free')]})
+    def test_unknown_schema(self):
+        with self.assertRaises(ValueError): collect({'data':[{'slug':'a'}]})
+    def test_empty_catalog(self):
+        with self.assertRaises(ValueError): collect({'data':[]})
+    def test_diff(self):
+        self.assertEqual(diff({'a':1,'b':2},{'b':3,'c':4}),(['c'],['a'],['b']))
+    def test_report(self):
+        data=collect({'data':[row('astra','Free as astra:free'),row('qwen','25% off')]})
+        msg=report(datetime.datetime(2026,12,12),data,None)
+        self.assertIn('Advertised free: 1',msg)
+        self.assertIn('Discounted: 1',msg)
+        self.assertIn('1.05M',msg)
+        self.assertIn('First promotional baseline',msg)
