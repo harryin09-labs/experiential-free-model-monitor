@@ -19,3 +19,13 @@ class Tests(unittest.TestCase):
     def test_top_level_serving_with_provider_metadata(self):
         p={'object':'free_catalog','data':[{'slug':'a:free','serving':'experiential','providers':['openai']},{'slug':'b','serving':'external','providers':['other']}]}
         self.assertEqual(list(collect(p)),['a:free'])
+
+    def test_live_shape_offers(self):
+        p={'object':'free_catalog','data':[{'catalog_slug':'example','display_name':'Example','context_length':131072,'offers':[{'serving':'external'},{'serving':'experiential','kind':'promotion'}]},{'catalog_slug':'other','offers':[{'serving':'external'}]}]}
+        got=collect(p)
+        self.assertEqual(list(got),['example'])
+        self.assertEqual(got['example']['context_window'],131072)
+        self.assertEqual(got['example']['name'],'Example')
+        self.assertEqual(len(got['example']['routes']),1)
+    def test_unknown_offer_fails_closed(self):
+        with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[{'catalog_slug':'example','offers':[{'serving':'unknown'}]}]})
