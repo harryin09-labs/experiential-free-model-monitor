@@ -1,5 +1,5 @@
 """Monitor public catalog promotions, not the aggregated free directory."""
-import argparse, datetime as dt, json, os, pathlib, time, urllib.request, urllib.parse
+import argparse, datetime as dt, json, os, pathlib, time, urllib.request, urllib.parse, html
 from zoneinfo import ZoneInfo
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 URL='https://api.experientiallabs.ai/api/models'
@@ -47,10 +47,12 @@ def save(path,obj):
 def diff(old,new):
     return sorted(new.keys()-old.keys()),sorted(old.keys()-new.keys()),sorted(k for k in old.keys()&new.keys() if old[k]!=new[k])
 
+FOOTER = 'Sent By:- Github-<a href="https://github.com/harryin09-labs/experiential-free-model-monitor">experiential-free-model-monitor</a>'
+
 def telegram(message):
     token=os.environ.get('TELEGRAM_BOT_TOKEN'); chat=os.environ.get('TELEGRAM_CHAT_ID')
     if not token or not chat: raise RuntimeError('Telegram secrets missing')
-    body=urllib.parse.urlencode({'chat_id':chat,'text':message}).encode()
+    body=urllib.parse.urlencode({'chat_id':chat,'text':html.escape(message)+'\n\n'+FOOTER,'parse_mode':'HTML','disable_web_page_preview':'true'}).encode()
     try:
         with urllib.request.urlopen('https://api.telegram.org/bot'+token+'/sendMessage',body,timeout=30) as r: result=json.load(r)
         mid=result.get('result',{}).get('message_id')
