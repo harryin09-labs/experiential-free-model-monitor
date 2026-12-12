@@ -13,7 +13,7 @@ def collect(payload):
     seen=0
     for row in rows:
         if not isinstance(row,dict): raise ValueError('Invalid row')
-        routes=[row] if row.get('serving') in ('experiential','external') else row.get('routes',row.get('providers',[row]))
+        routes=row.get('offers') if 'offers' in row else ([row] if row.get('serving') in ('experiential','external') else row.get('routes',row.get('providers',[row])))
         if not isinstance(routes,list) or not routes: raise ValueError('Unsupported routes')
         for route in routes:
             if not isinstance(route,dict): raise ValueError('Invalid route')
@@ -22,13 +22,13 @@ def collect(payload):
                 raise ValueError(f'Unknown serving type; row fields={sorted(row)}; route fields={sorted(route)}; row serving={row.get("serving")!r}; route serving={route.get("serving")!r}')
             seen+=1
             if serving=='external': continue
-            slug=route.get('model_id') or route.get('slug') or row.get('slug') or row.get('id')
+            slug=route.get('model_id') or route.get('slug') or row.get('catalog_slug') or row.get('slug') or row.get('id')
             if not isinstance(slug,str) or not slug.strip(): raise ValueError('Missing model ID')
             key=slug
-            entry=result.setdefault(key,{'id':slug,'name':row.get('name',slug),'routes':[]})
-            details={k:v for k,v in route.items() if k in ('serving','provider','rate_limits','limits','pricing','promotion','free_kind','kind','requires_payment','context_window','expires_at','model_id','slug')}
+            entry=result.setdefault(key,{'id':slug,'name':row.get('display_name') or row.get('name',slug),'routes':[]})
+            details={k:v for k,v in route.items() if k in ('serving','provider','rate_limits','limits','pricing','promotion','free_kind','kind','requires_payment','context_window','expires_at','model_id','slug','free_slug','eligibility','allowance','plan','reset','free_model_id','label','conditions')}
             if details not in entry['routes']: entry['routes'].append(details)
-            entry['context_window']=row.get('context_window')
+            entry['context_window']=row.get('context_length',row.get('context_window'))
     if not result or not seen: raise ValueError('No hosted free listings; preserving baseline')
     for entry in result.values(): entry['routes'].sort(key=lambda x:json.dumps(x,sort_keys=True))
     return result
