@@ -24,7 +24,7 @@ def collect(payload):
             free=p.get('free') is True or percent==100
             kind='free' if free else 'discount' if isinstance(percent,(int,float)) and 0<percent<100 else 'other'
             label=('Free as '+slug+':free' if p.get('free_only_via_suffix') and not slug.endswith(':free') else 'Free') if free else (f'{percent:g}% off' if kind=='discount' else p.get('label','Other offer'))
-            entry=result.setdefault(slug,{'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window') or row.get('context_length') or row.get('context_tokens'),'labels':[],'kind':kind,'campaigns':[]})
+            entry=result.setdefault(slug,{'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window') or row.get('context_length') or row.get('context_tokens') or row.get('max_input_tokens'),'labels':[],'kind':kind,'campaigns':[]})
             if kind=='free' or (kind=='discount' and entry['kind']=='other'): entry['kind']=kind
             if label not in entry['labels']: entry['labels'].append(label)
             entry['campaigns'].append({k:p.get(k) for k in ('label','free','percent_off','free_only_via_suffix','requires_payment','requires_payment_method','display_only','free_input_tokens_per_day','free_output_tokens_per_day')})
@@ -36,41 +36,41 @@ def collect(payload):
         v['campaigns'].sort(key=lambda x:json.dumps(x,sort_keys=True))
     return result
 
-def get_page(offset):
-    url=URL+'?'+urllib.parse.urlencode({'limit':100,'offset':offset})
+def get_json(url):
     for i in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'HSL-Free-Monitor/0.3'}),timeout=30) as r:
+            with urllib.request.urlopen(urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'HSL-Free-Monitor/0.4'}),timeout=30) as r:
                 return json.load(r)
         except (OSError,ValueError):
             if i==2: raise
             time.sleep(2**i)
 
 def fetch():
-    rows=[]; campaigns={}; offset=0; expected=None; seen=set()
-    for _ in range(200):
-        page=get_page(offset)
-        batch=page.get('data',page.get('models'))
-        total=page.get('total')
-        promos=page.get('promotions')
-        if not isinstance(batch,list) or not batch or type(total) is not int or total<=0 or not isinstance(promos,list):
-            raise ValueError('Invalid paginated catalog envelope')
-        if expected is None: expected=total
-        if total!=expected or page.get('offset')!=offset: raise ValueError('Catalog pagination changed')
-        for row in batch:
-            slug=row.get('slug') or row.get('catalog_slug')
-            if not slug or slug in seen: raise ValueError('Missing or duplicate catalog slug')
-            seen.add(slug); rows.append(row)
-        for p in promos:
-            key=p.get('id') or json.dumps(p,sort_keys=True)
-            if key in campaigns and campaigns[key]!=p: raise ValueError('Campaign changed during pagination')
-            campaigns[key]=p
-        offset+=len(batch)
-        if offset==expected:
-            print(f'Collected {offset} catalog rows, {len(campaigns)} campaigns')
-            return {'data':rows,'promotions':list(campaigns.values())}
-        if offset>expected: raise ValueError('Catalog count mismatch')
-    raise ValueError('Pagination safety limit reached')
+    # The global campaign list is included in the catalog envelope.
+    # Resolve only the featured slugs through the documented detail endpoint.
+    page=get_json(URL+'?limit=1&offset=0')
+    campaigns=page.get('promotions')
+    if not isinstance(campaigns,list) or not campaigns:
+        raise ValueError('Public catalog returned no campaigns; cannot verify promotional section')
+    slugs=set()
+    for p in campaigns:
+        listed=p.get('listed_slugs')
+        if not isinstance(listed,list) or any(not isinstance(x,str) or not x for x in listed):
+            raise ValueError('Invalid campaign listed_slugs')
+        slugs.update(listed)
+    if not slugs or len(slugs)>200:
+        raise ValueError('Unexpected number of featured campaign slugs')
+    rows=[]
+    for slug in sorted(slugs):
+        detail=get_json(URL+'/'+urllib.parse.quote(slug,safe=''))
+        if not isinstance(detail,dict): raise ValueError('Invalid model detail')
+        row=detail.get('model',detail.get('data',detail))
+        if not isinstance(row,dict): raise ValueError('Invalid model detail envelope')
+        actual=row.get('slug') or row.get('catalog_slug')
+        if actual!=slug: raise ValueError('Model detail slug mismatch: '+slug+'; fields='+str(sorted(row)))
+        rows.append(row)
+    print(f'Catalog total: {page.get("total","unknown")}; campaigns: {len(campaigns)}; featured models: {len(rows)}')
+    return {'data':rows,'promotions':campaigns}
 
 def save(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
