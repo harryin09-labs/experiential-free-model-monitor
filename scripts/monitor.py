@@ -5,40 +5,72 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 URL='https://api.experientiallabs.ai/api/models'
 
 def collect(payload):
-    if not isinstance(payload,dict) or payload.get('object')=='free_catalog':
-        raise ValueError('Expected full catalog, not free directory')
     rows=payload.get('data',payload.get('models'))
-    if not isinstance(rows,list) or not rows: raise ValueError('Unsupported full catalog envelope: '+str(sorted(payload)))
-    result={}
+    campaigns=payload.get('promotions')
+    if not isinstance(rows,list) or not rows or not isinstance(campaigns,list):
+        raise ValueError('Missing catalog rows or top-level campaigns')
+    index={}
     for row in rows:
-        if not isinstance(row,dict) or not isinstance(row.get('promotional_listed'),bool):
-            raise ValueError('Missing promotional_listed marker; fields='+str(sorted(row)))
-        if not row['promotional_listed']: continue
-        slug=row.get('slug') or row.get('id') or row.get('catalog_slug')
-        if not isinstance(slug,str) or not slug: raise ValueError('Missing promotion slug')
-        promos=row.get('promotions')
-        if not isinstance(promos,list) or not promos: raise ValueError('Missing promotions for '+slug)
-        labels=[]
-        for p in promos:
-            if not isinstance(p,dict): raise ValueError('Invalid promotion')
-            if p.get('listed') is False: continue
-            label=p.get('label')
-            if not isinstance(label,str) or not label.strip(): raise ValueError('Missing promotion label')
-            labels.append(label.strip())
-        if not labels: raise ValueError('No listed promotion for '+slug)
-        free=any(x.lower()=='free' or x.lower().startswith('free as ') for x in labels)
-        discount=not free and any('%' in x and 'off' in x.lower() for x in labels)
-        result[slug]={'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window',row.get('context_length')),'labels':sorted(set(labels)),'kind':'free' if free else 'discount' if discount else 'other'}
+        slug=row.get('slug') or row.get('catalog_slug')
+        if slug: index[slug]=row
+    result={}
+    for p in campaigns:
+        if not isinstance(p.get('listed_slugs'),list):
+            raise ValueError('Missing campaign listed_slugs')
+        for slug in p['listed_slugs']:
+            if slug not in index: raise ValueError('Listed promotion missing from catalog: '+slug)
+            row=index[slug]
+            percent=p.get('percent_off',0)
+            free=p.get('free') is True or percent==100
+            kind='free' if free else 'discount' if isinstance(percent,(int,float)) and 0<percent<100 else 'other'
+            label=('Free as '+slug+':free' if p.get('free_only_via_suffix') and not slug.endswith(':free') else 'Free') if free else (f'{percent:g}% off' if kind=='discount' else p.get('label','Other offer'))
+            entry=result.setdefault(slug,{'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window') or row.get('context_length') or row.get('context_tokens'),'labels':[],'kind':kind,'campaigns':[]})
+            if kind=='free' or (kind=='discount' and entry['kind']=='other'): entry['kind']=kind
+            if label not in entry['labels']: entry['labels'].append(label)
+            entry['campaigns'].append({k:p.get(k) for k in ('label','free','percent_off','free_only_via_suffix','requires_payment','requires_payment_method','display_only','free_input_tokens_per_day','free_output_tokens_per_day')})
+    missing=[slug for slug,row in index.items() if row.get('promotional_listed') is True and slug not in result]
+    if missing: raise ValueError('Campaign metadata missing for listed models: '+str(missing))
+    if not result: raise ValueError('No listed promotions found; refusing unverified zero report')
+    for v in result.values():
+        v['labels'].sort()
+        v['campaigns'].sort(key=lambda x:json.dumps(x,sort_keys=True))
     return result
 
-def fetch():
+def get_page(offset):
+    url=URL+'?'+urllib.parse.urlencode({'limit':100,'offset':offset})
     for i in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(URL,headers={'Accept':'application/json','User-Agent':'HSL-Free-Monitor/0.1'}),timeout=30) as r:
+            with urllib.request.urlopen(urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'HSL-Free-Monitor/0.3'}),timeout=30) as r:
                 return json.load(r)
         except (OSError,ValueError):
             if i==2: raise
             time.sleep(2**i)
+
+def fetch():
+    rows=[]; campaigns={}; offset=0; expected=None; seen=set()
+    for _ in range(200):
+        page=get_page(offset)
+        batch=page.get('data',page.get('models'))
+        total=page.get('total')
+        promos=page.get('promotions')
+        if not isinstance(batch,list) or not batch or type(total) is not int or total<=0 or not isinstance(promos,list):
+            raise ValueError('Invalid paginated catalog envelope')
+        if expected is None: expected=total
+        if total!=expected or page.get('offset')!=offset: raise ValueError('Catalog pagination changed')
+        for row in batch:
+            slug=row.get('slug') or row.get('catalog_slug')
+            if not slug or slug in seen: raise ValueError('Missing or duplicate catalog slug')
+            seen.add(slug); rows.append(row)
+        for p in promos:
+            key=p.get('id') or json.dumps(p,sort_keys=True)
+            if key in campaigns and campaigns[key]!=p: raise ValueError('Campaign changed during pagination')
+            campaigns[key]=p
+        offset+=len(batch)
+        if offset==expected:
+            print(f'Collected {offset} catalog rows, {len(campaigns)} campaigns')
+            return {'data':rows,'promotions':list(campaigns.values())}
+        if offset>expected: raise ValueError('Catalog count mismatch')
+    raise ValueError('Pagination safety limit reached')
 
 def save(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -85,11 +117,12 @@ def report(now,new,old):
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--dry-run',action='store_true'); p.add_argument('--force-notify',action='store_true'); p.add_argument('--fixture',type=pathlib.Path); a=p.parse_args()
-    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'promotions'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
+    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'promotions_v3'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
     if receipt.exists() and not a.force_notify and not a.dry_run: print('Already delivered'); return
     new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch()); old=json.loads(baseline.read_text()) if baseline.exists() else None
+    if old and len(new)<len(old)*0.5: raise ValueError('Suspicious promotion removal; baseline preserved')
     msg=report(now,new,old); print(msg)
     if a.dry_run or a.fixture: return
     if len(msg)>3900: msg=msg[:3600]+'\n[Full details in repository snapshot]'
-    mid=telegram(msg); save(receipt,{'message_id':mid,'time':now.isoformat()}); save(baseline,new); save(data/'history'/f'{day}.json',new)
+    mid=telegram(msg); print(f'Telegram delivery confirmed: message_id={mid}'); save(receipt,{'message_id':mid,'time':now.isoformat()}); save(baseline,new); save(data/'history'/f'{day}.json',new)
 if __name__=='__main__': main()
