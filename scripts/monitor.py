@@ -1,40 +1,34 @@
-"""Keyless free-directory monitor; no inference calls."""
+"""Monitor public catalog promotions, not the aggregated free directory."""
 import argparse, datetime as dt, json, os, pathlib, time, urllib.request, urllib.parse
 from zoneinfo import ZoneInfo
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-URL='https://api.experientiallabs.ai/api/models?free=true'
+URL='https://api.experientiallabs.ai/api/models'
 
 def collect(payload):
-    if not isinstance(payload,dict) or payload.get('object')!='free_catalog':
-        raise ValueError('Unexpected catalog envelope')
+    if not isinstance(payload,dict) or payload.get('object')=='free_catalog':
+        raise ValueError('Expected full catalog, not free directory')
     rows=payload.get('data',payload.get('models'))
-    if not isinstance(rows,list) or not rows: raise ValueError('Empty or unsupported directory')
+    if not isinstance(rows,list) or not rows: raise ValueError('Unsupported full catalog envelope: '+str(sorted(payload)))
     result={}
-    seen=0
     for row in rows:
-        if not isinstance(row,dict): raise ValueError('Invalid row')
-        routes=row.get('offers') if 'offers' in row else ([row] if row.get('serving') in ('experiential','external') else row.get('routes',row.get('providers',[row])))
-        if not isinstance(routes,list) or not routes: raise ValueError('Unsupported routes')
-        for route in routes:
-            if not isinstance(route,dict): raise ValueError('Invalid route')
-            serving=route.get('serving',row.get('serving'))
-            # Unmarked offers are directory listings, not verified gateway routes.
-            if serving is None and 'offers' in row and isinstance(route.get('model_id'),str) and route.get('provider'):
-                serving='unverified'
-            if serving not in ('experiential','external','unverified'):
-                raise ValueError(f'Unknown serving type; row fields={sorted(row)}; route fields={sorted(route)}; row serving={row.get("serving")!r}; route serving={route.get("serving")!r}')
-            seen+=1
-            if serving=='external': continue
-            slug=route.get('model_id') or route.get('slug') or row.get('catalog_slug') or row.get('slug') or row.get('id')
-            if not isinstance(slug,str) or not slug.strip(): raise ValueError('Missing model ID')
-            key=slug
-            entry=result.setdefault(key,{'id':slug,'name':row.get('display_name') or row.get('name',slug),'routes':[]})
-            details={k:v for k,v in route.items() if k in ('serving','provider','rate_limits','limits','pricing','promotion','free_kind','kind','requires_payment','context_window','expires_at','model_id','slug','free_slug','eligibility','allowance','plan','reset','free_model_id','label','conditions','free_until','limit_note','data_note')}
-            details['serving']=serving
-            if details not in entry['routes']: entry['routes'].append(details)
-            entry['context_window']=row.get('context_length',row.get('context_window'))
-    if not result or not seen: raise ValueError('No hosted free listings; preserving baseline')
-    for entry in result.values(): entry['routes'].sort(key=lambda x:json.dumps(x,sort_keys=True))
+        if not isinstance(row,dict) or not isinstance(row.get('promotional_listed'),bool):
+            raise ValueError('Missing promotional_listed marker; fields='+str(sorted(row)))
+        if not row['promotional_listed']: continue
+        slug=row.get('slug') or row.get('id') or row.get('catalog_slug')
+        if not isinstance(slug,str) or not slug: raise ValueError('Missing promotion slug')
+        promos=row.get('promotions')
+        if not isinstance(promos,list) or not promos: raise ValueError('Missing promotions for '+slug)
+        labels=[]
+        for p in promos:
+            if not isinstance(p,dict): raise ValueError('Invalid promotion')
+            if p.get('listed') is False: continue
+            label=p.get('label')
+            if not isinstance(label,str) or not label.strip(): raise ValueError('Missing promotion label')
+            labels.append(label.strip())
+        if not labels: raise ValueError('No listed promotion for '+slug)
+        free=any(x.lower()=='free' or x.lower().startswith('free as ') for x in labels)
+        discount=not free and any('%' in x and 'off' in x.lower() for x in labels)
+        result[slug]={'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window',row.get('context_length')),'labels':sorted(set(labels)),'kind':'free' if free else 'discount' if discount else 'other'}
     return result
 
 def fetch():
@@ -64,21 +58,36 @@ def telegram(message):
         return mid
     except Exception: raise RuntimeError('Telegram delivery unconfirmed') from None
 
+def report(now,new,old):
+    free=[(k,v) for k,v in new.items() if v['kind']=='free']
+    discount=[(k,v) for k,v in new.items() if v['kind']=='discount']
+    other=[(k,v) for k,v in new.items() if v['kind']=='other']
+    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('📅 %d %B %Y • %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━','📊 PROMOTIONAL SUMMARY',f'🎁 Listed promotions: {len(new)}',f'🆓 Advertised free: {len(free)}',f'🏷️ Discounted: {len(discount)}',f'❔ Other offers: {len(other)}']
+    for heading,items in [('🆓 FREE MODELS',free),('🏷️ DISCOUNTED MODELS',discount),('❔ OTHER OFFERS',other)]:
+        if not items: continue
+        lines+=['━━━━━━━━━━━━━━━━━━━━',heading]
+        for i,(slug,v) in enumerate(sorted(items,key=lambda x:x[1]['name'].lower()),1):
+            context=v['context']
+            if isinstance(context,(int,float)):
+                context=(f'{context/1000000:g}M' if context>=1000000 else f'{context/1000:g}K' if context>=1000 else str(context))
+            lines += [f'{i}. {v["name"]}',f'   Offer: {", ".join(v["labels"])}',f'   Context: {context or "not listed"}']
+    lines+=['━━━━━━━━━━━━━━━━━━━━','📈 DAILY CHANGES']
+    if old is None: lines.append('First promotional baseline')
+    else:
+        a,r,c=diff(old,new)
+        lines += [f'🟢 Added: {len(a)}',f'🔴 Removed: {len(r)}',f'🔄 Changed: {len(c)}']
+        for label,ids in [('Added',a),('Removed',r),('Changed',c)]:
+            if ids: lines.append(label+': '+', '.join(ids))
+    lines+=['━━━━━━━━━━━━━━━━━━━━','ℹ️ Public offers; account eligibility and limits apply.','💵 Inference calls: 0','🔗 https://platform.experientiallabs.ai/models']
+    return '\n'.join(lines)
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--dry-run',action='store_true'); p.add_argument('--force-notify',action='store_true'); p.add_argument('--fixture',type=pathlib.Path); a=p.parse_args()
-    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
+    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'promotions'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
     if receipt.exists() and not a.force_notify and not a.dry_run: print('Already delivered'); return
-    new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch()); old=json.loads(baseline.read_text()) if baseline.exists() else {}
-    if old and len(new)<len(old)*0.5: raise ValueError('Suspicious mass removal; baseline preserved')
-    added,removed,changed=diff(old,new) if old else ([],[],[])
-    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('%Y-%m-%d %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━',f'Advertised free directory IDs (including unverified routes): {len(new)}','Unmarked routes may be external; gateway and account eligibility unverified.','Baseline pending' if not old else f'Added: {len(added)} | Removed: {len(removed)} | Changed: {len(changed)}']
-    lines += ['\nFREE WATCHLIST']+[f'{k} | context: {v.get("context_window") or "unknown"} | routes: {", ".join(sorted({x["serving"] for x in v["routes"]}))}' for k,v in sorted(new.items())]
-    for label,items in [('Added',added),('Removed',removed),('Changed',changed)]:
-        if items: lines.append(label+': '+', '.join(items))
-    lines += ['https://platform.experientiallabs.ai/models']
-    if now.weekday()==6: lines.insert(2,'Sunday weekly checkpoint (daily comparison only)')
-    msg='\n'.join(lines); print(msg)
+    new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch()); old=json.loads(baseline.read_text()) if baseline.exists() else None
+    msg=report(now,new,old); print(msg)
     if a.dry_run or a.fixture: return
-    if len(msg)>3900: msg=msg[:3700]+'\n[Truncated; full list in repository snapshot]'
+    if len(msg)>3900: msg=msg[:3600]+'\n[Full details in repository snapshot]'
     mid=telegram(msg); save(receipt,{'message_id':mid,'time':now.isoformat()}); save(baseline,new); save(data/'history'/f'{day}.json',new)
 if __name__=='__main__': main()
