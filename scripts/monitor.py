@@ -18,7 +18,10 @@ def collect(payload):
         for route in routes:
             if not isinstance(route,dict): raise ValueError('Invalid route')
             serving=route.get('serving',row.get('serving'))
-            if serving not in ('experiential','external'):
+            # Unmarked offers are directory listings, not verified gateway routes.
+            if serving is None and 'offers' in row and isinstance(route.get('model_id'),str) and route.get('provider'):
+                serving='unverified'
+            if serving not in ('experiential','external','unverified'):
                 raise ValueError(f'Unknown serving type; row fields={sorted(row)}; route fields={sorted(route)}; row serving={row.get("serving")!r}; route serving={route.get("serving")!r}')
             seen+=1
             if serving=='external': continue
@@ -26,7 +29,8 @@ def collect(payload):
             if not isinstance(slug,str) or not slug.strip(): raise ValueError('Missing model ID')
             key=slug
             entry=result.setdefault(key,{'id':slug,'name':row.get('display_name') or row.get('name',slug),'routes':[]})
-            details={k:v for k,v in route.items() if k in ('serving','provider','rate_limits','limits','pricing','promotion','free_kind','kind','requires_payment','context_window','expires_at','model_id','slug','free_slug','eligibility','allowance','plan','reset','free_model_id','label','conditions')}
+            details={k:v for k,v in route.items() if k in ('serving','provider','rate_limits','limits','pricing','promotion','free_kind','kind','requires_payment','context_window','expires_at','model_id','slug','free_slug','eligibility','allowance','plan','reset','free_model_id','label','conditions','free_until','limit_note','data_note')}
+            details['serving']=serving
             if details not in entry['routes']: entry['routes'].append(details)
             entry['context_window']=row.get('context_length',row.get('context_window'))
     if not result or not seen: raise ValueError('No hosted free listings; preserving baseline')
@@ -67,8 +71,8 @@ def main():
     new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch()); old=json.loads(baseline.read_text()) if baseline.exists() else {}
     if old and len(new)<len(old)*0.5: raise ValueError('Suspicious mass removal; baseline preserved')
     added,removed,changed=diff(old,new) if old else ([],[],[])
-    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('%Y-%m-%d %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━',f'Hosted advertised free IDs: {len(new)}','Account eligibility unverified; allowances may apply.','Baseline pending' if not old else f'Added: {len(added)} | Removed: {len(removed)} | Changed: {len(changed)}']
-    lines += ['\nFREE WATCHLIST']+[f'{k} | context: {v.get("context_window") or "unknown"}' for k,v in sorted(new.items())]
+    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('%Y-%m-%d %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━',f'Advertised free directory IDs (including unverified routes): {len(new)}','Unmarked routes may be external; gateway and account eligibility unverified.','Baseline pending' if not old else f'Added: {len(added)} | Removed: {len(removed)} | Changed: {len(changed)}']
+    lines += ['\nFREE WATCHLIST']+[f'{k} | context: {v.get("context_window") or "unknown"} | routes: {", ".join(sorted({x["serving"] for x in v["routes"]}))}' for k,v in sorted(new.items())]
     for label,items in [('Added',added),('Removed',removed),('Changed',changed)]:
         if items: lines.append(label+': '+', '.join(items))
     lines += ['https://platform.experientiallabs.ai/models']
