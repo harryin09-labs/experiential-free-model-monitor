@@ -29,15 +29,16 @@ class Tests(unittest.TestCase):
     def test_missing_model(self):
         p=payload(); p['data'].pop(0)
         with self.assertRaises(ValueError): collect(p)
-    def test_paginated(self):
+    def test_featured_details(self):
         p=payload()
-        pages=[{'data':p['data'][:2],'promotions':p['promotions'],'total':6,'offset':0},
-               {'data':p['data'][2:],'promotions':p['promotions'],'total':6,'offset':2}]
-        with patch('scripts.monitor.get_page',side_effect=pages) as get:
+        def response(url):
+            if '?' in url: return {'total':1228,'promotions':p['promotions']}
+            return {'model':next(r for r in p['data'] if r['slug']==url.rsplit('/',1)[-1])}
+        with patch('scripts.monitor.get_json',side_effect=response) as get:
             self.assertEqual(len(collect(fetch())),5)
-            self.assertEqual([c.args[0] for c in get.call_args_list],[0,2])
-    def test_bad_pagination(self):
-        with patch('scripts.monitor.get_page',return_value={'data':[model('a')],'promotions':[],'total':2,'offset':0}):
+            self.assertEqual(get.call_count,6)
+    def test_bad_detail(self):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[campaign('a')]},{'model':model('b')}]):
             with self.assertRaises(ValueError): fetch()
     def test_report(self):
         msg=report(datetime.datetime(2026,12,12),collect(payload()),None)
