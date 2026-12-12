@@ -29,3 +29,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(got['example']['routes']),1)
     def test_unknown_offer_fails_closed(self):
         with self.assertRaises(ValueError): collect({'object':'free_catalog','data':[{'catalog_slug':'example','offers':[{'serving':'unknown'}]}]})
+
+    def test_observed_unmarked_offer(self):
+        p={'object':'free_catalog','data':[{'catalog_slug':'example','context_length':100,'offers':[{'provider':'example-provider','model_id':'example:free','free_until':None,'limit_note':'limited','data_note':'example'}]}]}
+        route=collect(p)['example:free']['routes'][0]
+        self.assertEqual(route['serving'],'unverified')
+        self.assertEqual(route['limit_note'],'limited')
