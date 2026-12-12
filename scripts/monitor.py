@@ -13,12 +13,13 @@ def collect(payload):
     seen=0
     for row in rows:
         if not isinstance(row,dict): raise ValueError('Invalid row')
-        routes=row.get('routes',row.get('providers',[row]))
+        routes=[row] if row.get('serving') in ('experiential','external') else row.get('routes',row.get('providers',[row]))
         if not isinstance(routes,list) or not routes: raise ValueError('Unsupported routes')
         for route in routes:
             if not isinstance(route,dict): raise ValueError('Invalid route')
             serving=route.get('serving',row.get('serving'))
-            if serving not in ('experiential','external'): raise ValueError('Unknown serving type')
+            if serving not in ('experiential','external'):
+                raise ValueError(f'Unknown serving type; row fields={sorted(row)}; route fields={sorted(route)}; row serving={row.get("serving")!r}; route serving={route.get("serving")!r}')
             seen+=1
             if serving=='external': continue
             slug=route.get('model_id') or route.get('slug') or row.get('slug') or row.get('id')
