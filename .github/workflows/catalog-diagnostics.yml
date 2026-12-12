@@ -1,0 +1,39 @@
+name: Catalog evidence probe
+on:
+  push:
+    paths:
+      - '.github/workflows/catalog-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public pricing metadata
+        shell: python
+        run: |
+          import json, urllib.request, urllib.error
+          base = 'https://api.experientiallabs.ai'
+          paths = ['/api/models?limit=1&offset=0', '/api/models?limit=1&offset=0&include_viewer_plan=true', '/api/plan-discounts', '/api/models/gpt-6-luna', '/api/models/clef', '/api/models/jev-latest', '/api/models/qwen3.8-27b', '/api/models/gpt-6.3-astra']
+          for path in paths:
+              print('ENDPOINT', path)
+              try:
+                  with urllib.request.urlopen(base+path, timeout=20) as r:
+                      obj=json.load(r)
+              except (urllib.error.HTTPError, OSError, ValueError) as e:
+                  print('Request failed:',type(e).__name__,getattr(e,'code',''))
+                  continue
+              print('Top-level keys:',sorted(obj))
+              if '/api/plan-discounts' in path:
+                  rows=obj.get('models',[])
+                  print('Free-tier discounts:',json.dumps([r for r in rows if isinstance(r.get('free'),(int,float)) and r['free']>0]))
+              elif '?' in path:
+                  print('Campaigns:',json.dumps(obj.get('promotions')))
+                  print('Plan:',obj.get('viewer_plan'))
+                  print('Total:',obj.get('total'))
+              else:
+                  row=obj.get('model',obj.get('data',obj))
+                  print('Model keys:',sorted(row))
+                  print('Offer metadata:',json.dumps({k:v for k,v in row.items() if any(s in k.lower() for s in ('free','promo','discount','allowance','benefit','slug','name','context','eligib','badge'))}))
