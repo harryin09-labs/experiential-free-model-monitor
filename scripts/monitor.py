@@ -7,7 +7,7 @@ URL='https://api.experientiallabs.ai/api/models'
 def collect(payload):
     rows=payload.get('data',payload.get('models'))
     campaigns=payload.get('promotions')
-    if not isinstance(rows,list) or not rows or not isinstance(campaigns,list):
+    if not isinstance(rows,list) or not isinstance(campaigns,list):
         raise ValueError('Missing catalog rows or top-level campaigns')
     index={}
     for row in rows:
@@ -26,11 +26,12 @@ def collect(payload):
             label=('Free as '+slug+':free' if p.get('free_only_via_suffix') and not slug.endswith(':free') else 'Free') if free else (f'{percent:g}% off' if kind=='discount' else p.get('label','Other offer'))
             entry=result.setdefault(slug,{'name':row.get('name') or row.get('display_name') or slug,'context':row.get('context_window') or row.get('context_length') or row.get('context_tokens') or row.get('max_input_tokens'),'labels':[],'kind':kind,'campaigns':[]})
             if kind=='free' or (kind=='discount' and entry['kind']=='other'): entry['kind']=kind
+            if p.get('source')=='plan_discount': label+=' (Free plan)'
             if label not in entry['labels']: entry['labels'].append(label)
-            entry['campaigns'].append({k:p.get(k) for k in ('label','free','percent_off','free_only_via_suffix','requires_payment','requires_payment_method','display_only','free_input_tokens_per_day','free_output_tokens_per_day')})
+            entry['campaigns'].append({k:p.get(k) for k in ('label','free','percent_off','free_only_via_suffix','requires_payment','requires_payment_method','display_only','free_input_tokens_per_day','free_output_tokens_per_day','source')})
     missing=[slug for slug,row in index.items() if row.get('promotional_listed') is True and slug not in result]
     if missing: raise ValueError('Campaign metadata missing for listed models: '+str(missing))
-    if not result: raise ValueError('No listed promotions found; refusing unverified zero report')
+    if not result and not payload.get('public_sources_checked'): raise ValueError('No listed promotions found; refusing unverified zero report')
     for v in result.values():
         v['labels'].sort()
         v['campaigns'].sort(key=lambda x:json.dumps(x,sort_keys=True))
@@ -50,7 +51,7 @@ def fetch():
     # Resolve only the featured slugs through the documented detail endpoint.
     page=get_json(URL+'?limit=1&offset=0')
     campaigns=page.get('promotions')
-    if not isinstance(campaigns,list) or not campaigns:
+    if not isinstance(campaigns,list):
         raise ValueError('Public catalog returned no campaigns; cannot verify promotional section')
     slugs=set()
     for p in campaigns:
@@ -58,7 +59,17 @@ def fetch():
         if not isinstance(listed,list) or any(not isinstance(x,str) or not x for x in listed):
             raise ValueError('Invalid campaign listed_slugs')
         slugs.update(listed)
-    if not slugs or len(slugs)>200:
+    discounts=get_json('https://api.experientiallabs.ai/api/plan-discounts').get('models')
+    if not isinstance(discounts,list): raise ValueError('Missing plan discounts')
+    for d in discounts:
+        percent=d.get('free')
+        if type(percent) not in (int,float) or not 0<=percent<=100: raise ValueError('Invalid Free-plan discount')
+        if percent:
+            slug=d.get('slug')
+            if not isinstance(slug,str) or not slug: raise ValueError('Missing discount slug')
+            slugs.add(slug)
+            campaigns.append({'listed_slugs':[slug],'free':percent==100,'percent_off':percent,'label':'Free-plan discount','source':'plan_discount'})
+    if len(slugs)>200:
         raise ValueError('Unexpected number of featured campaign slugs')
     rows=[]
     for slug in sorted(slugs):
@@ -70,7 +81,7 @@ def fetch():
         if actual!=slug: raise ValueError('Model detail slug mismatch: '+slug+'; fields='+str(sorted(row)))
         rows.append(row)
     print(f'Catalog total: {page.get("total","unknown")}; campaigns: {len(campaigns)}; featured models: {len(rows)}')
-    return {'data':rows,'promotions':campaigns}
+    return {'data':rows,'promotions':campaigns,'public_sources_checked':True}
 
 def save(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -96,7 +107,7 @@ def report(now,new,old):
     free=[(k,v) for k,v in new.items() if v['kind']=='free']
     discount=[(k,v) for k,v in new.items() if v['kind']=='discount']
     other=[(k,v) for k,v in new.items() if v['kind']=='other']
-    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('📅 %d %B %Y • %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━','📊 PROMOTIONAL SUMMARY',f'🎁 Listed promotions: {len(new)}',f'🆓 Advertised free: {len(free)}',f'🏷️ Discounted: {len(discount)}',f'❔ Other offers: {len(other)}']
+    lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('📅 %d %B %Y • %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━','📊 PUBLIC OFFER SUMMARY',f'🎁 Verified public offers: {len(new)}',f'🆓 Advertised free: {len(free)}',f'🏷️ Discounted: {len(discount)}',f'❔ Other offers: {len(other)}']
     for heading,items in [('🆓 FREE MODELS',free),('🏷️ DISCOUNTED MODELS',discount),('❔ OTHER OFFERS',other)]:
         if not items: continue
         lines+=['━━━━━━━━━━━━━━━━━━━━',heading]
@@ -105,6 +116,7 @@ def report(now,new,old):
             if isinstance(context,(int,float)):
                 context=(f'{context/1000000:g}M' if context>=1000000 else f'{context/1000:g}K' if context>=1000 else str(context))
             lines += [f'{i}. {v["name"]}',f'   Offer: {", ".join(v["labels"])}',f'   Context: {context or "not listed"}']
+            if any(p.get('requires_payment_method') or p.get('requires_payment') for p in v['campaigns']): lines.append('   Terms: payment eligibility required')
     lines+=['━━━━━━━━━━━━━━━━━━━━','📈 DAILY CHANGES']
     if old is None: lines.append('First promotional baseline')
     else:
@@ -112,15 +124,23 @@ def report(now,new,old):
         lines += [f'🟢 Added: {len(a)}',f'🔴 Removed: {len(r)}',f'🔄 Changed: {len(c)}']
         for label,ids in [('Added',a),('Removed',r),('Changed',c)]:
             if ids: lines.append(label+': '+', '.join(ids))
-    lines+=['━━━━━━━━━━━━━━━━━━━━','ℹ️ Public offers; account eligibility and limits apply.','💵 Inference calls: 0','🔗 https://platform.experientiallabs.ai/models']
+    lines+=['━━━━━━━━━━━━━━━━━━━━','⚠️ Partial coverage: account-specific Free core benefits not checked. Zero public offers does not mean zero dashboard offers.','ℹ️ Public offers; account eligibility and limits apply.','💵 Inference calls: 0','🔗 https://platform.experientiallabs.ai/models']
     return '\n'.join(lines)
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--dry-run',action='store_true'); p.add_argument('--force-notify',action='store_true'); p.add_argument('--fixture',type=pathlib.Path); a=p.parse_args()
-    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'promotions_v3'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
+    now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'public_offers_v5'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
     if receipt.exists() and not a.force_notify and not a.dry_run: print('Already delivered'); return
-    new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch()); old=json.loads(baseline.read_text()) if baseline.exists() else None
-    if old and len(new)<len(old)*0.5: raise ValueError('Suspicious promotion removal; baseline preserved')
+    try:
+        new=collect(json.loads(a.fixture.read_text()) if a.fixture else fetch())
+    except Exception as exc:
+        if not a.dry_run and not a.fixture:
+            alert=data/'alerts'/f'{day}.json'
+            if not alert.exists():
+                mid=telegram('⚠️ EXPERIENTIAL LABS MONITOR — COLLECTION FAILED\n'+now.strftime('%d %B %Y • %H:%M IST')+'\nPublic offer metadata unavailable. Previous baseline preserved. Backup will retry.')
+                save(alert,{'message_id':mid,'time':now.isoformat()})
+        raise
+    old=json.loads(baseline.read_text()) if baseline.exists() else None
     msg=report(now,new,old); print(msg)
     if a.dry_run or a.fixture: return
     if len(msg)>3900: msg=msg[:3600]+'\n[Full details in repository snapshot]'
