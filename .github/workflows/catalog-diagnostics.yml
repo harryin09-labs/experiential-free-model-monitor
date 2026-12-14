@@ -28,12 +28,16 @@ jobs:
               print('Top-level keys:',sorted(obj))
               if '/api/plan-discounts' in path:
                   rows=obj.get('models',[])
-                  print('Free-tier discounts:',json.dumps([r for r in rows if isinstance(r.get('free'),(int,float)) and r['free']>0]))
+                  print('All plan discounts:',json.dumps([r for r in rows if any(isinstance(r.get(t),(int,float)) and r[t]>0 for t in ('free','pro','max','ultra'))]))
               elif '?' in path:
                   print('Campaigns:',json.dumps(obj.get('promotions')))
                   print('Plan:',obj.get('viewer_plan'))
+                  print('Public plan benefits:',json.dumps(obj.get('plan_benefits')))
+                  print('Offered plan prices:',json.dumps(obj.get('offered_plan_prices')))
                   print('Total:',obj.get('total'))
               else:
                   row=obj.get('model',obj.get('data',obj))
                   print('Model keys:',sorted(row))
+                  print('Detail benefits:',json.dumps(obj.get('plan_benefits')))
+                  print('Detail listed:',obj.get('promotional_listed'))
                   print('Offer metadata:',json.dumps({k:v for k,v in row.items() if any(s in k.lower() for s in ('free','promo','discount','allowance','benefit','slug','name','context','eligib','badge'))}))
