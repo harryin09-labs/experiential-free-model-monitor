@@ -64,3 +64,15 @@ class Tests(unittest.TestCase):
     def test_paid_plan_only_excluded(self):
         with patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{'models':[{'slug':'paid','free':0,'pro':100}]}]):
             self.assertEqual(collect(fetch()),{})
+
+    def test_authenticated_core_and_discount(self):
+        core={'listed_slugs':['new-core'],'free':True,'percent_off':100,'source':'free_core','continue_on_credits':False}
+        with patch('scripts.monitor.account_campaigns',return_value=([core],True)), patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{'models':[{'slug':'qwen','free':25}]},{'model':model('new-core')},{'model':model('qwen')}]):
+            p=fetch()
+        self.assertTrue(p['account_checked'])
+        result=collect(p)
+        self.assertEqual(result['new-core']['labels'],['Free core allowance'])
+        self.assertEqual(result['qwen']['kind'],'discount')
+        msg=report(datetime.datetime(2026,12,14),result,None,True)
+        self.assertIn('pauses at limit',msg)
+        self.assertNotIn('Partial coverage',msg)
