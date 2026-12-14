@@ -140,16 +140,42 @@ def report(now,new,old,account_checked=False):
     discount=[(k,v) for k,v in new.items() if v['kind']=='discount']
     other=[(k,v) for k,v in new.items() if v['kind']=='other']
     lines=['🤖 EXPERIENTIAL LABS FREE MODEL MONITOR',now.strftime('📅 %d %B %Y • %H:%M IST'),'━━━━━━━━━━━━━━━━━━━━','📊 FREE-PLAN OFFER SUMMARY' if account_checked else '📊 PUBLIC OFFER SUMMARY',f'🎁 Verified offers: {len(new)}' if account_checked else f'🎁 Verified public offers: {len(new)}',f'🆓 Advertised free: {len(free)}',f'🏷️ Discounted: {len(discount)}',f'❔ Other offers: {len(other)}']
-    for heading,items in [('🆓 FREE MODELS',free),('🏷️ DISCOUNTED MODELS',discount),('❔ OTHER OFFERS',other)]:
-        if not items: continue
-        lines+=['━━━━━━━━━━━━━━━━━━━━',heading]
-        for i,(slug,v) in enumerate(sorted(items,key=lambda x:x[1]['name'].lower()),1):
-            context=v['context']
-            if isinstance(context,(int,float)):
-                context=(f'{context/1000000:g}M' if context>=1000000 else f'{context/1000:g}K' if context>=1000 else str(context))
-            lines += [f'{i}. {v["name"]}',f'   Offer: {", ".join(v["labels"])}',f'   Context: {context or "not listed"}']
-            if any(p.get('source')=='free_core' for p in v['campaigns']): lines.append('   Terms: shared allowance; '+('may bill after limit' if any(p.get('continue_on_credits') for p in v['campaigns']) else 'pauses at limit'))
-            if any(p.get('requires_payment_method') or p.get('requires_payment') for p in v['campaigns']): lines.append('   Terms: payment eligibility required')
+    # Public listing metadata and account entitlements are different sources.
+    public=[]; account=[]
+    for slug,v in new.items():
+        if any(p.get('source') not in ('free_core','retiring_benefit') for p in v['campaigns']):
+            public.append((slug,v))
+        if any(p.get('source') in ('free_core','retiring_benefit') for p in v['campaigns']):
+            account.append((slug,v))
+    lines+=['━━━━━━━━━━━━━━━━━━━━','🌐 PUBLIC CATALOG PROMOTIONS & DISCOUNTS',f'Models: {len(public)}']
+    if not public: lines.append('None returned by public sources.')
+    for slug,v in sorted(public,key=lambda x:x[1]['name'].lower()):
+        terms=[]
+        for p in v['campaigns']:
+            if p.get('source') in ('free_core','retiring_benefit'): continue
+            percent=p.get('percent_off') or 0
+            if p.get('free') or percent==100:
+                label='Free as '+slug.removesuffix(':free')+':free' if p.get('free_only_via_suffix') else 'Free'
+            else: label=f'{percent:g}% off' if percent else (p.get('label') or 'Other offer')
+            if p.get('source')=='plan_discount': label+=' (Free plan)'
+            if p.get('display_only'): label+=' (display only)'
+            if p.get('requires_payment_method') or p.get('requires_payment'): label+='; payment eligibility required'
+            terms.append(label)
+        lines.append(f'• {v["name"]} — '+', '.join(dict.fromkeys(terms)))
+    lines+=['━━━━━━━━━━━━━━━━━━━━','🔑 ACCOUNT API BENEFITS',f'Models: {len(account)}' if account_checked else 'Not checked']
+    if account_checked and not account: lines.append('No account benefits returned.')
+    for slug,v in sorted(account,key=lambda x:x[1]['name'].lower()):
+        context=v['context']
+        if isinstance(context,(int,float)):
+            context=(f'{context/1000000:.3g}M' if context>=1000000 else f'{context/1000:.0f}K' if context>=1000 else str(context))
+        terms=[]
+        for p in v['campaigns']:
+            if p.get('source')=='free_core':
+                terms.append('Free core; shared allowance; '+('may bill after limit' if p.get('continue_on_credits') else 'pauses at limit'))
+            elif p.get('source')=='retiring_benefit':
+                terms.append(f"{p.get('percent_off'):g}% off; retained benefit until {p.get('ends_at')}")
+        lines += [f'• {v["name"]} | {context or "context not listed"}', '   '+', '.join(dict.fromkeys(terms))]
+    lines.append('Website card visibility is not independently verified. Account API benefits may overlap with or extend the website promotional section; totals count unique models.')
     lines+=['━━━━━━━━━━━━━━━━━━━━','📈 DAILY CHANGES']
     if old is None: lines.append('First promotional baseline')
     else:
