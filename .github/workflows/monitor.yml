@@ -1,5 +1,11 @@
 name: Experiential Labs Free Models Monitor
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/monitor.py'
+      - 'tests/test_monitor.py'
+      - '.github/workflows/monitor.yml'
   schedule:
     - cron: '35 3 * * *'
     - cron: '5 4 * * *'
