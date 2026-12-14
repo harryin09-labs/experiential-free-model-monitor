@@ -11,33 +11,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Inspect public pricing metadata
+      - name: Inspect authenticated plan benefits
+        env:
+          EXPLABS_API_KEY: ${{ secrets.EXPLABS_API_KEY }}
         shell: python
         run: |
-          import json, urllib.request, urllib.error
-          base = 'https://api.experientiallabs.ai'
-          paths = ['/api/models?limit=1&offset=0', '/api/models?limit=1&offset=0&include_viewer_plan=true', '/api/plan-discounts', '/api/models/gpt-6-luna', '/api/models/clef', '/api/models/jev-latest', '/api/models/qwen3.8-27b', '/api/models/gpt-6.3-astra']
-          for path in paths:
-              print('ENDPOINT', path)
+          import os,json,urllib.request,urllib.error
+          key=os.environ.get('EXPLABS_API_KEY')
+          if not key: raise SystemExit('Repository secret missing')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          for path in ['/api/v1/credits','/api/models?limit=1&offset=0']:
               try:
-                  with urllib.request.urlopen(base+path, timeout=20) as r:
-                      obj=json.load(r)
-              except (urllib.error.HTTPError, OSError, ValueError) as e:
-                  print('Request failed:',type(e).__name__,getattr(e,'code',''))
+                  req=urllib.request.Request('https://api.experientiallabs.ai'+path,headers={'Authorization':'Bearer '+key,'Accept':'application/json'})
+                  with opener.open(req,timeout=20) as response: obj=json.load(response)
+              except Exception as e:
+                  print('Metadata request failed:',path,type(e).__name__,getattr(e,'code',''))
                   continue
-              print('Top-level keys:',sorted(obj))
-              if '/api/plan-discounts' in path:
-                  rows=obj.get('models',[])
-                  print('All plan discounts:',json.dumps([r for r in rows if any(isinstance(r.get(t),(int,float)) and r[t]>0 for t in ('free','pro','max','ultra'))]))
-              elif '?' in path:
-                  print('Campaigns:',json.dumps(obj.get('promotions')))
-                  print('Plan:',obj.get('viewer_plan'))
-                  print('Public plan benefits:',json.dumps(obj.get('plan_benefits')))
-                  print('Offered plan prices:',json.dumps(obj.get('offered_plan_prices')))
-                  print('Total:',obj.get('total'))
-              else:
-                  row=obj.get('model',obj.get('data',obj))
-                  print('Model keys:',sorted(row))
-                  print('Detail benefits:',json.dumps(obj.get('plan_benefits')))
-                  print('Detail listed:',obj.get('promotional_listed'))
-                  print('Offer metadata:',json.dumps({k:v for k,v in row.items() if any(s in k.lower() for s in ('free','promo','discount','allowance','benefit','slug','name','context','eligib','badge'))}))
+              print('Endpoint:',path,'keys:',sorted(obj))
+              data=obj.get('data',obj)
+              plan=data.get('plan') if isinstance(data,dict) else None
+              if isinstance(plan,dict):
+                  print('Plan fields:',sorted(plan))
+                  core=plan.get('free_core')
+                  if isinstance(core,dict):
+                      print('Core fields:',sorted(core))
+                      print('Core model metadata:',json.dumps(core.get('models')))
+                      print('Continue on credits:',core.get('continue_on_credits'))
+                  print('Retiring benefit metadata:',json.dumps(plan.get('retiring_benefits')))
+              print('Viewer plan:',obj.get('viewer_plan'))
+              print('Plan benefits:',json.dumps(obj.get('plan_benefits')))
