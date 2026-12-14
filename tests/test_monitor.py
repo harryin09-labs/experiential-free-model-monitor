@@ -32,16 +32,35 @@ class Tests(unittest.TestCase):
     def test_featured_details(self):
         p=payload()
         def response(url):
+            if url.endswith('/api/plan-discounts'): return {'models':[]}
             if '?' in url: return {'total':1228,'promotions':p['promotions']}
             return {'model':next(r for r in p['data'] if r['slug']==url.rsplit('/',1)[-1])}
         with patch('scripts.monitor.get_json',side_effect=response) as get:
             self.assertEqual(len(collect(fetch())),5)
-            self.assertEqual(get.call_count,6)
+            self.assertEqual(get.call_count,7)
     def test_bad_detail(self):
-        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[campaign('a')]},{'model':model('b')}]):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[campaign('a')]},{'models':[]},{'model':model('b')}]):
             with self.assertRaises(ValueError): fetch()
     def test_report(self):
         msg=report(datetime.datetime(2026,12,12),collect(payload()),None)
-        for item in ('Listed promotions: 5','Advertised free: 4','Discounted: 1','1.05M','First promotional baseline'): self.assertIn(item,msg)
+        for item in ('Verified public offers: 5','Advertised free: 4','Discounted: 1','1.05M','First promotional baseline'): self.assertIn(item,msg)
     def test_diff(self):
         self.assertEqual(diff({'a':1,'b':2},{'b':3,'c':4}),(['c'],['a'],['b']))
+
+    def test_discount_without_campaign(self):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{'models':[{'slug':'qwen','free':25}]},{'model':model('qwen')}]) as get:
+            result=collect(fetch())
+            self.assertEqual(result['qwen']['kind'],'discount')
+            self.assertEqual(result['qwen']['labels'],['25% off (Free plan)'])
+            self.assertEqual(get.call_count,3)
+    def test_verified_empty_public_sources(self):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{'models':[]}]):
+            result=collect(fetch())
+        self.assertEqual(result,{})
+        self.assertIn('Partial coverage',report(datetime.datetime(2026,12,14),result,None))
+    def test_missing_discount_metadata(self):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{}]):
+            with self.assertRaises(ValueError): fetch()
+    def test_paid_plan_only_excluded(self):
+        with patch('scripts.monitor.get_json',side_effect=[{'promotions':[]},{'models':[{'slug':'paid','free':0,'pro':100}]}]):
+            self.assertEqual(collect(fetch()),{})
