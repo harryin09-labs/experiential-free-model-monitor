@@ -162,10 +162,15 @@ def report(now,new,old,account_checked=False):
     lines+=['━━━━━━━━━━━━━━━━━━━━','ℹ️ Public offers; account eligibility and limits apply.','💵 Inference calls: 0','🔗 https://platform.experientiallabs.ai/models']
     return '\n'.join(lines)
 
+def delivered_for_scope(receipt, authenticated):
+    if not receipt.exists(): return False
+    saved=json.loads(receipt.read_text())
+    return not authenticated or saved.get('account_checked') is True
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--dry-run',action='store_true'); p.add_argument('--force-notify',action='store_true'); p.add_argument('--fixture',type=pathlib.Path); a=p.parse_args()
     now=dt.datetime.now(ZoneInfo('Asia/Kolkata')); day=now.date().isoformat(); data=ROOT/'data'/'offers_v6'; baseline=data/'latest.json'; receipt=data/'receipts'/f'{day}.json'
-    if receipt.exists() and not a.force_notify and not a.dry_run: print('Already delivered'); return
+    if delivered_for_scope(receipt,bool(os.environ.get('EXPLABS_API_KEY'))) and not a.force_notify and not a.dry_run and not a.fixture: print('Already delivered'); return
     try:
         payload=json.loads(a.fixture.read_text()) if a.fixture else fetch()
         new=collect(payload)
@@ -180,5 +185,5 @@ def main():
     msg=report(now,new,old,payload.get('account_checked',False)); print(msg)
     if a.dry_run or a.fixture: return
     if len(msg)>3900: msg=msg[:3600]+'\n[Full details in repository snapshot]'
-    mid=telegram(msg); print(f'Telegram delivery confirmed: message_id={mid}'); save(receipt,{'message_id':mid,'time':now.isoformat()}); save(baseline,new); save(data/'history'/f'{day}.json',new)
+    mid=telegram(msg); print(f'Telegram delivery confirmed: message_id={mid}'); save(receipt,{'message_id':mid,'time':now.isoformat(),'account_checked':payload.get('account_checked',False)}); save(baseline,new); save(data/'history'/f'{day}.json',new)
 if __name__=='__main__': main()
