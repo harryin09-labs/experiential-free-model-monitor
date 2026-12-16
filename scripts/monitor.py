@@ -135,6 +135,11 @@ def telegram(message):
         return mid
     except Exception: raise RuntimeError('Telegram delivery unconfirmed') from None
 
+def format_context(context):
+    if isinstance(context,(int,float)):
+        return f'{context/1000000:.3g}M' if context>=1000000 else f'{context/1000:.0f}K' if context>=1000 else str(context)
+    return context or 'context not listed'
+
 def report(now,new,old,account_checked=False):
     free=[(k,v) for k,v in new.items() if v['kind']=='free']
     discount=[(k,v) for k,v in new.items() if v['kind']=='discount']
@@ -161,20 +166,18 @@ def report(now,new,old,account_checked=False):
             if p.get('display_only'): label+=' (display only)'
             if p.get('requires_payment_method') or p.get('requires_payment'): label+='; payment eligibility required'
             terms.append(label)
-        lines.append(f'• {v["name"]} — '+', '.join(dict.fromkeys(terms)))
+        lines.append(f'• {v["name"]} | {format_context(v["context"])} — '+', '.join(dict.fromkeys(terms)))
     lines+=['━━━━━━━━━━━━━━━━━━━━','🔑 ACCOUNT API BENEFITS',f'Models: {len(account)}' if account_checked else 'Not checked']
     if account_checked and not account: lines.append('No account benefits returned.')
     for slug,v in sorted(account,key=lambda x:x[1]['name'].lower()):
-        context=v['context']
-        if isinstance(context,(int,float)):
-            context=(f'{context/1000000:.3g}M' if context>=1000000 else f'{context/1000:.0f}K' if context>=1000 else str(context))
+        context=format_context(v['context'])
         terms=[]
         for p in v['campaigns']:
             if p.get('source')=='free_core':
                 terms.append('Free core; shared allowance; '+('may bill after limit' if p.get('continue_on_credits') else 'pauses at limit'))
             elif p.get('source')=='retiring_benefit':
                 terms.append(f"{p.get('percent_off'):g}% off; retained benefit until {p.get('ends_at')}")
-        lines += [f'• {v["name"]} | {context or "context not listed"}', '   '+', '.join(dict.fromkeys(terms))]
+        lines += [f'• {v["name"]} | {context}', '   '+', '.join(dict.fromkeys(terms))]
     lines.append('Website card visibility is not independently verified. Account API benefits may overlap with or extend the website promotional section; totals count unique models.')
     lines+=['━━━━━━━━━━━━━━━━━━━━','📈 DAILY CHANGES']
     if old is None: lines.append('First promotional baseline')

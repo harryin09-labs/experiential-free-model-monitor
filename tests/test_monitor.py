@@ -76,3 +76,25 @@ class Tests(unittest.TestCase):
         msg=report(datetime.datetime(2026,12,14),result,None,True)
         self.assertIn('pauses at limit',msg)
         self.assertNotIn('Partial coverage',msg)
+
+    def test_report_source_separation_and_overlap(self):
+        p=payload()
+        p['data'].append(model('api-extra',False))
+        p['promotions'] += [
+            {'listed_slugs':['api-extra','jev'],'free':True,'percent_off':100,
+             'source':'free_core','continue_on_credits':False}
+        ]
+        msg=report(datetime.datetime(2026,12,16),collect(p),None,True)
+        public, account=msg.split('🔑 ACCOUNT API BENEFITS',1)
+        self.assertIn('Verified offers: 6',public)
+        self.assertIn('Models: 5',public)
+        self.assertIn('• qwen | 1.05M — 25% off',public)
+        self.assertIn('• jev | 1.05M — Free',public)
+        self.assertNotIn('api-extra',public)
+        self.assertNotIn('Free core;',public)
+        self.assertIn('Models: 2',account)
+        self.assertIn('• api-extra | 1.05M',account)
+        self.assertIn('• jev | 1.05M',account)
+        self.assertIn('pauses at limit',account)
+        self.assertNotIn('• qwen',account)
+        self.assertIn('totals count unique models',account)
