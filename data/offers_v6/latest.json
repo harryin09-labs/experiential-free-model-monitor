@@ -47,6 +47,30 @@
     ],
     "name": "DeepSeek V4.1 Flash 1017"
   },
+  "deepseek-v4.1-flash-1214-uncensored": {
+    "campaigns": [
+      {
+        "continue_on_credits": null,
+        "display_only": false,
+        "ends_at": null,
+        "free": true,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": true,
+        "free_output_tokens_per_day": null,
+        "label": "DeepSeek V4.1 Flash 1214 Uncensored: free launch",
+        "percent_off": 0.0,
+        "requires_payment": true,
+        "requires_payment_method": true,
+        "source": null
+      }
+    ],
+    "context": 1048576,
+    "kind": "free",
+    "labels": [
+      "Free as deepseek-v4.1-flash-1214-uncensored:free"
+    ],
+    "name": "DeepSeek V4.1 Flash 1214 Uncensored"
+  },
   "gpt-6-luna": {
     "campaigns": [
       {
