@@ -47,30 +47,6 @@
     ],
     "name": "DeepSeek V4.1 Flash 1017"
   },
-  "gemini-helium": {
-    "campaigns": [
-      {
-        "continue_on_credits": null,
-        "display_only": false,
-        "ends_at": null,
-        "free": false,
-        "free_input_tokens_per_day": null,
-        "free_only_via_suffix": false,
-        "free_output_tokens_per_day": null,
-        "label": "Gemini Helium: 50% off",
-        "percent_off": 50.0,
-        "requires_payment": true,
-        "requires_payment_method": true,
-        "source": null
-      }
-    ],
-    "context": 1048576,
-    "kind": "discount",
-    "labels": [
-      "50% off"
-    ],
-    "name": "Gemini Helium"
-  },
   "gpt-6-luna": {
     "campaigns": [
       {
