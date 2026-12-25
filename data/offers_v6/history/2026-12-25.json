@@ -1,0 +1,122 @@
+{
+  "clef": {
+    "campaigns": [
+      {
+        "continue_on_credits": false,
+        "display_only": null,
+        "ends_at": null,
+        "free": true,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": null,
+        "free_output_tokens_per_day": null,
+        "label": "Free core allowance",
+        "percent_off": 100,
+        "requires_payment": null,
+        "requires_payment_method": null,
+        "source": "free_core"
+      }
+    ],
+    "context": 131072,
+    "kind": "free",
+    "labels": [
+      "Free core allowance"
+    ],
+    "name": "Clef"
+  },
+  "deepseek-v4.1-flash-1017": {
+    "campaigns": [
+      {
+        "continue_on_credits": false,
+        "display_only": null,
+        "ends_at": null,
+        "free": true,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": null,
+        "free_output_tokens_per_day": null,
+        "label": "Free core allowance",
+        "percent_off": 100,
+        "requires_payment": null,
+        "requires_payment_method": null,
+        "source": "free_core"
+      }
+    ],
+    "context": 1048576,
+    "kind": "free",
+    "labels": [
+      "Free core allowance"
+    ],
+    "name": "DeepSeek V4.1 Flash 1017"
+  },
+  "gpt-6-luna": {
+    "campaigns": [
+      {
+        "continue_on_credits": false,
+        "display_only": null,
+        "ends_at": null,
+        "free": true,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": null,
+        "free_output_tokens_per_day": null,
+        "label": "Free core allowance",
+        "percent_off": 100,
+        "requires_payment": null,
+        "requires_payment_method": null,
+        "source": "free_core"
+      }
+    ],
+    "context": 1050000,
+    "kind": "free",
+    "labels": [
+      "Free core allowance"
+    ],
+    "name": "GPT-6 Luna"
+  },
+  "jev-latest": {
+    "campaigns": [
+      {
+        "continue_on_credits": false,
+        "display_only": null,
+        "ends_at": null,
+        "free": true,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": null,
+        "free_output_tokens_per_day": null,
+        "label": "Free core allowance",
+        "percent_off": 100,
+        "requires_payment": null,
+        "requires_payment_method": null,
+        "source": "free_core"
+      }
+    ],
+    "context": 32000,
+    "kind": "free",
+    "labels": [
+      "Free core allowance"
+    ],
+    "name": "Jev"
+  },
+  "qwen3.8-27b": {
+    "campaigns": [
+      {
+        "continue_on_credits": null,
+        "display_only": null,
+        "ends_at": null,
+        "free": false,
+        "free_input_tokens_per_day": null,
+        "free_only_via_suffix": null,
+        "free_output_tokens_per_day": null,
+        "label": "Free-plan discount",
+        "percent_off": 25.0,
+        "requires_payment": null,
+        "requires_payment_method": null,
+        "source": "plan_discount"
+      }
+    ],
+    "context": 1000000,
+    "kind": "discount",
+    "labels": [
+      "25% off (Free plan)"
+    ],
+    "name": "Qwen3.8 27B"
+  }
+}
